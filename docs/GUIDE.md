@@ -89,6 +89,7 @@ it (old clients) is refused. All tunnels of one (user, Device-ID) are one **sess
 
 * the user is checked **once per session**, not once per tunnel;
 * traffic and time are counted per session;
+* an app that lost all its tunnels (network change) ends its old session when it logs in again, also if the server had not noticed yet;
 * a session ends as soon as its last tunnel closed (*Session linger*, 0 by default, can keep it for a reconnect);
 * a refused password is not asked again for *Refusal cache* (30 s), and one user name is checked at most *Logins per user per
   minute* (30) times.

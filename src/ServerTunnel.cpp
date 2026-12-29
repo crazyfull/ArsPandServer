@@ -131,7 +131,8 @@ void ServerTunnel::processAuthentication()
     std::string username;
     std::string password;
     std::string deviceId;
-    if (!Authentication::decodeRequest(content, username, password, deviceId)) {
+    uint32_t connection = 0;
+    if (!Authentication::decodeRequest(content, username, password, deviceId, connection)) {
         refuseAuthentication("not a login");
         return;
     }
@@ -153,6 +154,7 @@ void ServerTunnel::processAuthentication()
     request.peer = forwarded.empty() ? peerAddress + ":" + std::to_string(peerPort) : forwarded;
     request.deviceId = deviceId;
     request.deviceText = Authentication::deviceIdText(deviceId);
+    request.connection = connection;
 
     std::string pending = m_authBuffer.substr(start + consumed);
     std::string().swap(m_authBuffer);

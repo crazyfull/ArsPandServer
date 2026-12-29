@@ -198,6 +198,7 @@ void SessionManager::login(const Authenticator::Request& request, const std::sha
     LoginResult immediate;
     bool answerNow = false;
     std::shared_ptr<Pending> mine;
+    std::shared_ptr<DeviceSession> stale;       // the client has started a new connection: this one is over
     {
         std::lock_guard<std::mutex> lock(shard.mutex);
 
@@ -206,12 +207,19 @@ void SessionManager::login(const Authenticator::Request& request, const std::sha
         if (found != shard.sessions.end() && !found->second->ended()) {
             std::string current;
             bool disconnecting;
+            bool older;
             {
                 std::lock_guard<std::mutex> sessionLock(found->second->m_mutex);
                 current = found->second->m_verifier;
                 disconnecting = found->second->m_disconnecting;
+                older = found->second->m_connection < request.connection;
+                // (with another password the session ends only when that password is accepted, see complete())
+                if (older && !disconnecting && sameBytes(current, verifier)) {
+                    found->second->m_disconnecting = true;      // no further tunnel may join it
+                    stale = found->second;
+                }
             }
-            if (!disconnecting && sameBytes(current, verifier)) {
+            if (!older && !disconnecting && sameBytes(current, verifier)) {
                 answerNow = true;
                 if (attachLocked(found->second, control))
                     immediate.accepted = true, immediate.session = found->second;
@@ -235,7 +243,7 @@ void SessionManager::login(const Authenticator::Request& request, const std::sha
             const auto p = shard.pending.find(key);
             if (p != shard.pending.end()) {
                 existing = p->second;
-                if (sameBytes(existing->verifier, verifier)) {
+                if (existing->connection >= request.connection && sameBytes(existing->verifier, verifier)) {
                     existing->waiters.push_back({ control, std::move(done) });
                     return;
                 }
@@ -260,11 +268,15 @@ void SessionManager::login(const Authenticator::Request& request, const std::sha
         if (!answerNow) {
             mine = std::make_shared<Pending>();
             mine->verifier = verifier;
+            mine->connection = request.connection;
             mine->waiters.push_back({ control, std::move(done) });
-            if (!existing)
+            if (!existing || existing->connection < request.connection)
                 shard.pending[key] = mine;      // (with a different password pending, this question stands alone)
         }
     }
+
+    if (stale)
+        endReplaced(stale);     // before the authenticator is asked: the old session is accounted for first
 
     if (answerNow) {
         if (immediate.accepted)
@@ -288,6 +300,7 @@ void SessionManager::complete(const std::string& key, const std::string& usernam
     std::vector<Waiter> waiters;
     std::vector<bool> attached;
     std::shared_ptr<DeviceSession> session;
+    std::shared_ptr<DeviceSession> stale;
     bool created = false;
     {
         std::lock_guard<std::mutex> lock(shard.mutex);
@@ -302,6 +315,11 @@ void SessionManager::complete(const std::string& key, const std::string& usernam
             if (usable) {
                 std::lock_guard<std::mutex> sessionLock(found->second->m_mutex);
                 usable = !found->second->m_disconnecting;
+                if (usable && found->second->m_connection < pending->connection) {
+                    found->second->m_disconnecting = true;
+                    stale = found->second;
+                    usable = false;
+                }
             }
             if (usable) {
                 session = found->second;
@@ -316,6 +334,7 @@ void SessionManager::complete(const std::string& key, const std::string& usernam
             {
                 std::lock_guard<std::mutex> sessionLock(session->m_mutex);
                 session->m_verifier = pending->verifier;    // the password may have changed: the accepted one is the current one
+                session->m_connection = std::max(session->m_connection, pending->connection);
             }
             session->setSessionTimeoutSeconds(decision.sessionTimeoutSeconds);
             session->setInterimSeconds(decision.interimSeconds);
@@ -327,6 +346,9 @@ void SessionManager::complete(const std::string& key, const std::string& usernam
             shard.refused[username + std::string(1, '\0') + pending->verifier] = Clock::now() + std::chrono::seconds(m_options.rejectCacheSeconds);
         }
     }
+
+    if (stale)
+        endReplaced(stale);
 
     if (!decision.accepted) {
         NR_LOG(netrector::LOG_INFO, "[server] login of '%s' (device %s) refused: %s", username.c_str(), meta.deviceText.c_str(),
@@ -395,6 +417,20 @@ void SessionManager::finishIfIdle(const std::shared_ptr<DeviceSession>& session)
             shard.sessions.erase(found);
     }
     ended(session, EndCause::NoTunnels);
+}
+
+// The client told that it lost all tunnels of this session: what the server still has of them is dead. They are closed and the
+// session ends now (not when the last one is gone), so that it is over before the next one starts.
+void SessionManager::endReplaced(const std::shared_ptr<DeviceSession>& session)
+{
+    std::vector<std::shared_ptr<TunnelControl>> controls;
+    {
+        std::lock_guard<std::mutex> lock(session->m_mutex);
+        controls = session->m_controls;
+    }
+    for (const auto& control : controls)
+        control->requestClose();
+    finish(session, EndCause::NoTunnels);
 }
 
 void SessionManager::finish(const std::shared_ptr<DeviceSession>& session, EndCause cause)

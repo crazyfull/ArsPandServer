@@ -25,6 +25,7 @@ public:
         std::string userIp;         // the user's IP address: from the CDN header, else the address of the connection
         std::string deviceId;       // the 8 bytes of the Device-ID
         std::string deviceText;     // Authentication::deviceIdText(deviceId)
+        uint32_t connection = 0;    // the client's connection number (docs/PROTOCOL.md), 0 = not sent
     };
 
     struct Decision {

@@ -57,12 +57,13 @@ static std::shared_ptr<Tunnel> makeTunnel()
 }
 
 static void login(SessionManager& manager, const std::shared_ptr<Tunnel>& tunnel, const std::string& user, const std::string& password,
-                  const std::string& device)
+                  const std::string& device, uint32_t connection = 0)
 {
     Authenticator::Request request;
     request.username = user;
     request.password = password;
     request.deviceId = device;
+    request.connection = connection;
     request.deviceText = device.empty() ? "legacy" : "device";
     request.peer = "127.0.0.1:1";
     manager.login(request, tunnel->control, [tunnel](const LoginResult& result) {
@@ -204,6 +205,28 @@ int main()
     only->control->detach();
     direct.release(first, only->control);
     CHECK(first->ended() && direct.sessionCount() == 0, "the session ends at once with its last tunnel");
+
+    // 11. a higher connection number: the client lost all tunnels, so the session the server still has is over
+    auto one = makeTunnel();
+    login(direct, one, "dave", "good", deviceA, 1);
+    CHECK(waitFor(one) && one->result.accepted, "dave accepted");
+    auto before = one->result.session;
+    before->addDownloaded(100);
+    auto same = makeTunnel();
+    login(direct, same, "dave", "good", deviceA, 1);
+    CHECK(waitFor(same) && same->result.session == before, "the same connection number joins the session");
+    auto guess = makeTunnel();
+    login(direct, guess, "dave", "bad", deviceA, 2);
+    CHECK(waitFor(guess) && !guess->result.accepted && !before->ended(), "a wrong password does not end the session");
+    const int calls = authenticator.calls;
+    auto next = makeTunnel();
+    login(direct, next, "dave", "good", deviceA, 2);
+    CHECK(waitFor(next) && next->result.accepted && next->result.session != before, "a higher number starts a new session");
+    CHECK(before->ended() && authenticator.calls == calls + 1, "the old session ended and the authenticator was asked again");
+    CHECK(next->result.session->downloadedBytes() == 0 && direct.sessionCount() == 1, "the new session starts at zero and is the only one");
+    auto late = makeTunnel();
+    login(direct, late, "dave", "good", deviceA, 1);
+    CHECK(waitFor(late) && late->result.session == next->result.session, "a late tunnel with an old number ends nothing");
 
     direct.shutdown();
 
