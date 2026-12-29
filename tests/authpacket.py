@@ -110,9 +110,12 @@ def scan(data):
     return ("pending",) if pending else ("none",)
 
 
-def request(user, password, device_id=b""):
-    """device_id: 8 bytes, or empty for a login without a Device-ID (legacy)"""
+def request(user, password, device_id=b"", connection=None):
+    """device_id: 8 bytes, or empty for a login without a Device-ID (legacy); connection: the client's connection number"""
     assert len(device_id) in (0, 8)
+    assert connection is None or len(device_id) == 8
+    if connection is not None:
+        device_id += connection.to_bytes(4, "big")
     user, password = user.encode(), password.encode()
     return encode_random(bytes([len(user)]) + user + bytes([len(password)]) + password + device_id, 0, 96)
 

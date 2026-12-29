@@ -52,14 +52,22 @@ hides nothing from somebody who knows the format. The password is protected on t
 The content inside a packet:
 
 ```
-client -> server   ULEN | UNAME | PLEN | PASSWD | DEVICE_ID   ULEN 1..255, PLEN 0..255, raw bytes (UTF-8); DEVICE_ID = 8 bytes
+client -> server   ULEN | UNAME | PLEN | PASSWD | DEVICE_ID [| CONNECTION]
+                   ULEN 1..255, PLEN 0..255, raw bytes (UTF-8); DEVICE_ID = 8 bytes; CONNECTION = 4 bytes, big-endian
 server -> client   STATUS                                     0 = accepted; any other value = refused
 ```
 
 **Device-ID.** ArsPandCore generates 8 random bytes (never all zero) every time a core is created and sends the *same* value in the login of
 **every tunnel** of that core, including reconnects. All tunnels with the same user name and Device-ID are one **session**. It is not a
 hardware id and not a secret; a new run of the app is a new device. **A login without the 8 bytes is refused.** The content must be
-exactly `1 + ULEN + 1 + PLEN + 8` bytes.
+exactly `1 + ULEN + 1 + PLEN + 8` bytes, or 4 more with the connection number.
+
+**Connection number.** A session is over, on both sides, when the client has lost all of its tunnels. The server cannot always see that (a
+phone that changes network leaves connections open on the server until the keep-alive closes them), so the client says it: the number starts
+at 1 and goes up every time the client has no logged-in tunnel left (the UDP tunnel counts). A login with a **higher** number than the
+session's, and an accepted password, **ends that session at once** (its remaining tunnels are closed without GoAway, RADIUS gets its Stop) and
+starts a new one. A login without the number (old clients) counts as 0 and ends nothing. Servers before 2.6.0 refuse a login with the number;
+ArsPandCore then logs in without it.
 
 ### Sessions
 
@@ -70,7 +78,8 @@ exactly `1 + ULEN + 1 + PLEN + 8` bytes.
   accepted from the session without a question. A different password is asked again.
 * A refused user name + password is remembered for `--reject-cache` seconds (default 30) and is not asked again; one user name causes at most
   `--max-auth-per-minute` questions (default 30). Wrong passwords cannot flood the authenticator.
-* A session ends **as soon as its last tunnel closes** (RADIUS accounting sends its Stop then). With `--session-linger` above 0 (default 0) it is
+* A session ends **as soon as its last tunnel closes** (RADIUS accounting sends its Stop then), or when the client says that it lost all of
+  them (a higher connection number, above). With `--session-linger` above 0 (default 0) it is
   kept that long, so that a reconnect (network change) continues it. A tunnel whose phone vanished without closing the connection is closed by the
   keep-alive (`--keepalive`, default 30 s: after one to two periods).
 * A disconnect (panel or RADIUS Disconnect-Request) sends a Yamux GoAway on every tunnel of the session and closes it (see [Mux](#3-mux)).

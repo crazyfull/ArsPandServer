@@ -27,7 +27,8 @@ secret, and, for Disconnect / CoA, ArsPandServer must be reachable on UDP `--rad
 
 ArsPandCore opens several tunnels per user and sends the same Device-ID in all of them (see [PROTOCOL.md](PROTOCOL.md)). The server groups the tunnels of
 one (user name, Device-ID) into a **session** and asks RADIUS **once per session**: tunnels that log in together wait for the same answer, tunnels
-that log in later with the same password are accepted from the session. The session ends with its last tunnel (`--session-linger`, default 0).
+that log in later with the same password are accepted from the session. The session ends with its last tunnel (`--session-linger`, default 0),
+or as soon as the client logs in again after losing all its tunnels (Stop, then a new Access-Request; see [PROTOCOL.md](PROTOCOL.md)).
 A refused user/password is not asked again for `--reject-cache` seconds, and one user name is limited to `--max-auth-per-minute` questions.
 So the load on the RADIUS server is per device and per accounting interval, never per tunnel or per connection.
 

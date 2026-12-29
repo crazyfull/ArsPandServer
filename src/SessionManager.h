@@ -58,7 +58,8 @@ enum class EndCause {
 };
 const char* endCauseText(EndCause cause);
 
-// One VPN connection of one device of a user: all tunnels that log in with the same user name and Device-ID belong to it. The
+// One VPN connection of one device of a user: all tunnels that log in with the same user name and Device-ID belong to it, until a
+// login with a higher connection number says that the client lost all of them. The
 // counters are written by the reactor threads of its tunnels (the data path takes no lock).
 class DeviceSession {
 public:
@@ -104,6 +105,7 @@ private:
     std::string m_verifier;                                         // HMAC of the password that was accepted (never the password)
     std::chrono::steady_clock::time_point m_lingerSince;            // when the last tunnel closed
     bool m_disconnecting = false;
+    uint32_t m_connection = 0;                                      // the client's connection number
 };
 
 // Listeners are called OUTSIDE the manager's locks, on the thread that caused the event; they must be quick and thread-safe (post the
@@ -143,6 +145,8 @@ struct LoginResult {
 //    later with the same password are accepted from the session without asking again.
 //  * A password that is different from the accepted one is asked again, but a refused (user, password) is remembered for a while and
 //    one user can cause only a limited number of questions per minute: wrong passwords cannot flood the authenticator (RADIUS).
+//  * A client counts its connections: the number goes up every time it has lost all its tunnels. A login with a higher number than
+//    the session's means that the tunnels the server still has are dead: they are closed, the session ends and a new one starts.
 //  * A session ends the moment its last tunnel closes. With a linger time (0 by default) it stays that long, so that a reconnect
 //    continues it instead of starting a new accounting session.
 //
@@ -195,6 +199,7 @@ private:
     };
     struct Pending {
         std::string verifier;
+        uint32_t connection = 0;
         std::vector<Waiter> waiters;
     };
     struct Throttle {
@@ -218,6 +223,7 @@ private:
     void finish(const std::shared_ptr<DeviceSession>& session, EndCause cause);
     void disconnectLocked(const std::shared_ptr<DeviceSession>& session, EndCause cause);
     void finishIfIdle(const std::shared_ptr<DeviceSession>& session);
+    void endReplaced(const std::shared_ptr<DeviceSession>& session);
     void ended(const std::shared_ptr<DeviceSession>& session, EndCause cause);
 
     Authenticator& m_authenticator;

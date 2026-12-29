@@ -22,8 +22,9 @@ constexpr size_t DeviceIdLength = 8;
 constexpr uint8_t StatusAccepted = 0;
 constexpr uint8_t StatusRefused = 1;
 
+// |connection| is the client's connection number (docs/PROTOCOL.md), 0 when the login has none.
 // false when |content| is not a login (empty user name, lengths that do not add up). |deviceId| is the 8 bytes, or empty when the login has none (the server refuses that).
-bool decodeRequest(const std::string& content, std::string& username, std::string& password, std::string& deviceId);
+bool decodeRequest(const std::string& content, std::string& username, std::string& password, std::string& deviceId, uint32_t& connection);
 
 // the Device-ID as 16 lower-case hex digits (empty when there is none): what the logs and the panel show; ArsPandCore logs the same text
 std::string deviceIdText(const std::string& deviceId);
